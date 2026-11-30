@@ -46,7 +46,10 @@ pub fn game_plugin(app: &mut App) {
         .add_systems(
             Update,
             handle_mouse_motion.run_if(in_state(GamePhase::InGame)),
-        );
+        )
+        .add_systems(Update, start_dying.run_if(in_state(GamePhase::InGame)))
+        .add_systems(OnEnter(GamePhase::Dying), start_dying_timer)
+        .add_systems(Update, finish_dying.run_if(in_state(GamePhase::Dying)));
 }
 
 // Tag component used to tag entities added on the game screen
@@ -71,6 +74,9 @@ struct GameScoreMarker;
 
 #[derive(Component, Clone, Default)]
 struct EnemyMarker;
+
+#[derive(Resource)]
+struct DyingTimer(Timer);
 
 const CUBEMAPS: &[(&str, CompressedImageFormats)] =
     &[("textures/cubemap.png", CompressedImageFormats::NONE)];
@@ -191,6 +197,30 @@ fn mouse_click_system(
     if mouse_input.just_pressed(MouseButton::Left) {
         info!("Left mouse button was just pressed!");
         game_phase.set(GamePhase::InGame)
+    }
+}
+
+fn start_dying(players: Query<&Player>, mut game_phase: ResMut<NextState<GamePhase>>) {
+    for player in &players {
+        if player.health <= 0.0 {
+            game_phase.set(GamePhase::Dying);
+        }
+    }
+}
+
+fn start_dying_timer(mut commands: Commands) {
+    commands.insert_resource(DyingTimer(Timer::from_seconds(3.0, TimerMode::Once)));
+}
+
+fn finish_dying(
+    time: Res<Time>,
+    mut timer: ResMut<DyingTimer>,
+    mut game_state: ResMut<NextState<GameState>>,
+    mut game_phase: ResMut<NextState<GamePhase>>,
+) {
+    if timer.0.tick(time.delta()).just_finished() {
+        game_state.set(GameState::Game);
+        game_phase.set(GamePhase::PreGame);
     }
 }
 
@@ -486,6 +516,7 @@ fn game_setup(
         Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
         MeshMaterial3d::<StandardMaterial>(materials.add(Color::srgb_u8(255, 144, 255))),
         Transform::from_xyz(-3.0, 0.5, -30.0),
+        DespawnOnExit(GameState::Game),
         EnemyMarker,
     ));
 
@@ -540,12 +571,14 @@ fn scene() -> impl SceneList {
         Mesh3d(asset_value(Cuboid::new(1.0, 1.0, 1.0)))
         MeshMaterial3d::<StandardMaterial>(asset_value(Color::srgb_u8(124, 144, 255)))
         Transform::from_xyz(0.0, 0.5, -10.0)
+        DespawnOnExit::<GameState>(GameState::Game)
         --
         DirectionalLight {
             illuminance: light_consts::lux::OVERCAST_DAY,
             shadow_maps_enabled: true,
         }
         Transform::from_xyz(2.0, 4.5, 9.0).looking_at(Vec3::ZERO, Vec3::Y)
+        DespawnOnExit::<GameState>(GameState::Game)
         --
     }
 }

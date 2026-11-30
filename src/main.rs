@@ -26,6 +26,7 @@ enum GamePhase {
     PreGame,
     InGame,
     PauseGame,
+    Dying,
 }
 
 // One of the two settings that can be set through the menu. It will be a resource in the app
