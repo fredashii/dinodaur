@@ -80,6 +80,8 @@ const LANE_WIDTH: f32 = 1.5;
 const ROAD_WIDTH: f32 = LANE_WIDTH * LANES as f32;
 const ROAD_LENGTH: f32 = 10000.0;
 
+const FALL_DEATH_Y: f32 = -10.0;
+
 
 fn lane_x(lane: usize) -> f32 {
     (lane as f32 - (LANES - 1) as f32 / 2.0) * LANE_WIDTH
@@ -240,10 +242,14 @@ fn get_collisions(
 }
 
 fn update_player(
-    mut query: Query<(&mut LinearVelocity, &mut Player), With<Player>>,
+    mut query: Query<(&mut LinearVelocity, &mut Player, &Transform), With<Player>>,
     time: Res<Time>,
 ) {
-    for (mut velocity, mut player) in &mut query {
+    for (mut velocity, mut player, transform) in &mut query {
+        if transform.translation.y < FALL_DEATH_Y {
+            player.health = 0.0;
+        }
+
         if player.health <= 0.0 {
             velocity.z = 0.0;
         } else {
