@@ -5,6 +5,7 @@ use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 // Animated sky for the game screen (src/galaxy.rs).
 mod galaxy;
 mod game;
+mod level;
 mod menu;
 mod splash;
 
@@ -62,6 +63,7 @@ fn main() {
             splash::splash_plugin,
             menu::menu_plugin,
             game::game_plugin,
+            level::level_plugin,
             // Slowly rotates the skybox.
             galaxy::galaxy_plugin,
         ))
