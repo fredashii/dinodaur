@@ -409,33 +409,30 @@ fn game_setup(
 
     let lane_mesh: Handle<Mesh> = meshes.add(Rectangle::new(LANE_WIDTH, ROAD_LENGTH));
 
-    commands
-        .spawn((
+    for lane in 0..LANES {
+        let material = materials.add(StandardMaterial {
+            base_color_texture: Some(texture_handle.clone()),
+            uv_transform: Affine2::from_scale_angle_translation(
+                Vec2::new(1.0 / LANES as f32, ROAD_LENGTH / ROAD_WIDTH),
+                0.0,
+                Vec2::new(lane as f32 / LANES as f32, 0.0),
+            ),
+            ..default()
+        });
+
+        commands.spawn((
             RigidBody::Static,
             DespawnOnExit(GameState::Game),
-            Collider::cuboid(ROAD_WIDTH, 0.05, ROAD_LENGTH),
-            Transform::from_xyz(0.0, -0.05, 0.0),
-        ))
-        .with_children(|road| {
-            for lane in 0..LANES {
-                let material = materials.add(StandardMaterial {
-                    base_color_texture: Some(texture_handle.clone()),
-                    uv_transform: Affine2::from_scale_angle_translation(
-                        Vec2::new(1.0 / LANES as f32, ROAD_LENGTH / ROAD_WIDTH),
-                        0.0,
-                        Vec2::new(lane as f32 / LANES as f32, 0.0),
-                    ),
-                    ..default()
-                });
-
-                road.spawn((
-                    Mesh3d(lane_mesh.clone()),
-                    MeshMaterial3d(material),
-                    Transform::from_xyz(lane_x(lane), 0.05, 0.0)
-                        .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-                ));
-            }
-        });
+            Collider::cuboid(LANE_WIDTH, 0.05, ROAD_LENGTH),
+            Transform::from_xyz(lane_x(lane), -0.05, 0.0),
+            children![(
+                Mesh3d(lane_mesh.clone()),
+                MeshMaterial3d(material),
+                Transform::from_xyz(0.0, 0.05, 0.0)
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            )],
+        ));
+    }
 
     commands.spawn((
         RigidBody::Static,
