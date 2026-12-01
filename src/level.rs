@@ -1,5 +1,6 @@
 use avian3d::prelude::*;
 use bevy::{
+    gltf::GltfAssetLabel,
     image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
     math::Affine2,
     prelude::*,
@@ -17,6 +18,10 @@ const ROAD_THICKNESS: f32 = 0.05;
 const ROW_LENGTH: f32 = 20.0;
 const HEIGHT_STEP: f32 = 1.0;
 const LEVEL_START_Z: f32 = 20.0;
+const BARRIER_MODEL: &str = "models/jersey_barrier.glb";
+const BARRIER_MODEL_LENGTH: f32 = 1.806;
+const BARRIER_HEIGHT: f32 = 1.0;
+const BARRIER_THICKNESS: f32 = 0.628;
 
 const LEVEL_1: &str = include_str!("../assets/levels/level1.txt");
 const LEVEL_1_OBJECTS: &str = include_str!("../assets/levels/level1_objects.txt");
@@ -150,7 +155,10 @@ fn spawn_level(
                 continue;
             };
             let Some(cell) = cells[lane] else {
-                panic!("objects row {}, lane {lane}: there's no road under it", row + 1);
+                panic!(
+                    "objects row {}, lane {lane}: there's no road under it",
+                    row + 1
+                );
             };
             spawn_object(
                 &mut commands,
@@ -184,6 +192,28 @@ fn spawn_road(
             };
         })
         .load("textures/road.png");
+    let barrier_mesh: Handle<Mesh> = asset_server.load(
+        GltfAssetLabel::Primitive {
+            mesh: 0,
+            primitive: 0,
+        }
+        .from_asset(BARRIER_MODEL),
+    );
+    let barrier_material = materials.add(StandardMaterial {
+        base_color_texture: Some(
+            asset_server.load(GltfAssetLabel::Texture(0).from_asset(BARRIER_MODEL)),
+        ),
+        normal_map_texture: Some(
+            asset_server.load(GltfAssetLabel::Texture(1).from_asset(BARRIER_MODEL)),
+        ),
+        flip_normal_map_y: true,
+        occlusion_texture: Some(
+            asset_server.load(GltfAssetLabel::Texture(2).from_asset(BARRIER_MODEL)),
+        ),
+        metallic: 0.0,
+        perceptual_roughness: 0.9,
+        ..default()
+    });
 
     for lane in 0..LANES {
         let mut start = 0;
@@ -213,9 +243,59 @@ fn spawn_road(
                 cell_position(end, far),
             );
 
+            for (side, edge_column) in [(-1.0, 0.0), (1.0, (LANES - 1) as f32)] {
+                if near.column == edge_column && far.column == edge_column {
+                    spawn_barrier(
+                        commands,
+                        &barrier_mesh,
+                        &barrier_material,
+                        side,
+                        cell_position(start, near),
+                        cell_position(end, far),
+                    );
+                }
+            }
+
             start = end;
         }
     }
+}
+
+fn spawn_barrier(
+    commands: &mut Commands,
+    mesh: &Handle<Mesh>,
+    material: &Handle<StandardMaterial>,
+    side: f32,
+    near: Vec3,
+    far: Vec3,
+) {
+    let length = near.distance(far);
+    let facing = Transform::from_translation((near + far) / 2.0).looking_to(far - near, Vec3::Y);
+    let offset = facing.rotation * Vec3::new(side * LANE_WIDTH / 2.0, BARRIER_HEIGHT / 2.0, 0.0);
+
+    let count = (length / BARRIER_MODEL_LENGTH).round().max(1.0);
+    let piece_length = length / count;
+
+    commands
+        .spawn((
+            RigidBody::Static,
+            DespawnOnExit(GameState::Game),
+            Collider::cuboid(BARRIER_THICKNESS, BARRIER_HEIGHT, length),
+            facing.with_translation(facing.translation + offset),
+            Visibility::default(),
+        ))
+        .with_children(|parent| {
+            for index in 0..count as usize {
+                let z = -length / 2.0 + piece_length * (index as f32 + 0.5);
+                parent.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::from_xyz(0.0, -BARRIER_HEIGHT / 2.0, z)
+                        .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))
+                        .with_scale(Vec3::new(piece_length / BARRIER_MODEL_LENGTH, 1.0, 1.0)),
+                ));
+            }
+        });
 }
 
 fn spawn_piece(
