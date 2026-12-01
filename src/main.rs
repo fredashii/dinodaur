@@ -49,7 +49,7 @@ struct Volume(u32);
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
-        .add_plugins((PhysicsPlugins::default(), PhysicsDebugPlugin))
+        .add_plugins((PhysicsPlugins::default()))
         .add_plugins(EguiPlugin::default())
         .add_plugins(WorldInspectorPlugin::new())
         .insert_resource(Gravity(Vec3::NEG_Y * 50.0))
