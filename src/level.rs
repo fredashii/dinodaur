@@ -5,7 +5,10 @@ use bevy::{
     prelude::*,
 };
 
-use super::GameState;
+use super::{
+    GameState,
+    game::{EnemyMarker, FoodMarker, RampMarker},
+};
 
 const LANES: usize = 7;
 const LANE_WIDTH: f32 = 1.5;
@@ -16,6 +19,7 @@ const HEIGHT_STEP: f32 = 1.0;
 const LEVEL_START_Z: f32 = 20.0;
 
 const LEVEL_1: &str = include_str!("../assets/levels/level1.txt");
+const LEVEL_1_OBJECTS: &str = include_str!("../assets/levels/level1_objects.txt");
 
 #[derive(Clone, Copy)]
 struct Cell {
@@ -23,17 +27,29 @@ struct Cell {
     column: f32,
 }
 
+#[derive(Clone, Copy)]
+enum Object {
+    Blocker,
+    Enemy,
+    Food,
+    SpeedUp,
+}
+
 type Row = [Option<Cell>; LANES];
 
 pub fn level_plugin(app: &mut App) {
-    app.add_systems(OnEnter(GameState::Game), spawn_road);
+    app.add_systems(OnEnter(GameState::Game), spawn_level);
 }
 
 fn column_x(column: f32) -> f32 {
     (column - (LANES - 1) as f32 / 2.0) * LANE_WIDTH
 }
 
-fn parse_level(text: &str) -> Vec<Row> {
+fn parse_grid<T: Copy + Default>(
+    text: &str,
+    name: &str,
+    parse_cell: impl Fn(&str, usize) -> Option<T>,
+) -> Vec<[T; LANES]> {
     let mut rows = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line_number = index + 1;
@@ -45,15 +61,15 @@ fn parse_level(text: &str) -> Vec<Row> {
         let cells: Vec<&str> = line.split_whitespace().collect();
         if cells.len() != LANES {
             panic!(
-                "level line {line_number} has {} cells, expected {LANES}",
+                "{name} line {line_number} has {} cells, expected {LANES}",
                 cells.len()
             );
         }
 
-        let mut row = [None; LANES];
+        let mut row = [T::default(); LANES];
         for (lane, text) in cells.iter().enumerate() {
             row[lane] = parse_cell(text, lane).unwrap_or_else(|| {
-                panic!("level line {line_number}, lane {lane}: can't read \"{text}\"")
+                panic!("{name} line {line_number}, lane {lane}: can't read \"{text}\"")
             });
         }
         rows.push(row);
@@ -80,6 +96,17 @@ fn parse_cell(text: &str, lane: usize) -> Option<Option<Cell>> {
     }))
 }
 
+fn parse_object(text: &str) -> Option<Option<Object>> {
+    match text {
+        "." => Some(None),
+        "B" => Some(Some(Object::Blocker)),
+        "E" => Some(Some(Object::Enemy)),
+        "F" => Some(Some(Object::Food)),
+        "S" => Some(Some(Object::SpeedUp)),
+        _ => None,
+    }
+}
+
 fn cell_position(row: usize, cell: Cell) -> Vec3 {
     Vec3::new(
         column_x(cell.column),
@@ -93,11 +120,56 @@ fn step_between(from: Option<Cell>, to: Option<Cell>) -> Option<(f32, f32)> {
     Some((to.column - from.column, to.height - from.height))
 }
 
-fn spawn_road(
+fn spawn_level(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let rows = parse_grid(LEVEL_1, "level", parse_cell);
+    let objects = parse_grid(LEVEL_1_OBJECTS, "objects", |text, _| parse_object(text));
+    if objects.len() != rows.len() {
+        panic!(
+            "objects layer has {} rows, expected {} to match the level",
+            objects.len(),
+            rows.len()
+        );
+    }
+
+    spawn_road(
+        &mut commands,
+        &asset_server,
+        &mut meshes,
+        &mut materials,
+        &rows,
+    );
+
+    for (row, (cells, objects)) in rows.iter().zip(&objects).enumerate() {
+        for lane in 0..LANES {
+            let Some(object) = objects[lane] else {
+                continue;
+            };
+            let Some(cell) = cells[lane] else {
+                panic!("objects row {}, lane {lane}: there's no road under it", row + 1);
+            };
+            spawn_object(
+                &mut commands,
+                &asset_server,
+                &mut meshes,
+                &mut materials,
+                object,
+                cell_position(row, cell),
+            );
+        }
+    }
+}
+
+fn spawn_road(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    rows: &[Row],
 ) {
     let texture_handle = asset_server
         .load_builder()
@@ -112,8 +184,6 @@ fn spawn_road(
             };
         })
         .load("textures/road.png");
-
-    let rows = parse_level(LEVEL_1);
 
     for lane in 0..LANES {
         let mut start = 0;
@@ -134,9 +204,9 @@ fn spawn_road(
                 unreachable!();
             };
             spawn_piece(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
+                commands,
+                meshes,
+                materials,
                 &texture_handle,
                 lane,
                 cell_position(start, near),
@@ -183,4 +253,78 @@ fn spawn_piece(
                 .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
         )],
     ));
+}
+
+fn spawn_object(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    object: Object,
+    ground: Vec3,
+) {
+    match object {
+        Object::Blocker => {
+            commands.spawn((
+                RigidBody::Static,
+                AngularVelocity(Vec3::new(2.5, 3.5, 1.5)),
+                Collider::cuboid(1.0, 1.0, 1.0),
+                Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
+                MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
+                Transform::from_translation(ground + Vec3::Y * 0.5),
+                DespawnOnExit(GameState::Game),
+            ));
+        }
+        Object::Enemy => {
+            commands.spawn((
+                RigidBody::Static,
+                AngularVelocity(Vec3::new(2.5, 3.5, 1.5)),
+                Collider::cuboid(1.0, 1.0, 1.0),
+                Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
+                MeshMaterial3d(materials.add(Color::srgb_u8(255, 144, 255))),
+                Transform::from_translation(ground + Vec3::Y * 0.5),
+                DespawnOnExit(GameState::Game),
+                EnemyMarker,
+            ));
+        }
+        Object::Food => {
+            // The image is 900x637, so keep that aspect ratio to avoid stretching it.
+            let potato_width = 1.5;
+            let potato_height = 3.;
+            commands.spawn((
+                RigidBody::Static,
+                Sensor,
+                Collider::cuboid(potato_width, potato_height, 0.2),
+                Mesh3d(meshes.add(Rectangle::new(potato_width, potato_height))),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    base_color_texture: Some(asset_server.load("textures/potato.png")),
+                    alpha_mode: AlphaMode::Mask(0.5),
+                    ..default()
+                })),
+                Transform::from_translation(ground + Vec3::Y * (potato_height / 2.0)),
+                DespawnOnExit(GameState::Game),
+                FoodMarker,
+            ));
+        }
+        Object::SpeedUp => {
+            commands.spawn((
+                RigidBody::Static,
+                Mesh3d(meshes.add(Extrusion::new(
+                    Triangle2d::new(
+                        Vec2::new(0.0, 0.0),
+                        Vec2::new(6.0, 0.0),
+                        Vec2::new(3.0, 2.0),
+                    ),
+                    LANE_WIDTH,
+                ))),
+                MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
+                ColliderConstructor::ConvexHullFromMesh,
+                CollidingEntities::default(),
+                Transform::from_translation(ground)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+                DespawnOnExit(GameState::Game),
+                RampMarker,
+            ));
+        }
+    }
 }

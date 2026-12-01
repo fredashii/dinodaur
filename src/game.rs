@@ -60,16 +60,16 @@ struct Player {
 }
 
 #[derive(Component, Clone, Default)]
-struct RampMarker;
+pub struct RampMarker;
 
 #[derive(Component, Clone, Default)]
-struct FoodMarker;
+pub struct FoodMarker;
 
 #[derive(Component, Clone, Default)]
 struct GameScoreMarker;
 
 #[derive(Component, Clone, Default)]
-struct EnemyMarker;
+pub struct EnemyMarker;
 
 #[derive(Resource)]
 struct DyingTimer(Timer);
@@ -362,8 +362,6 @@ fn handle_mouse_motion(
 fn game_setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut cursor_options: Single<&mut CursorOptions>,
     mut mouse_input: ResMut<ButtonInput<MouseButton>>,
     mut game_phase: ResMut<NextState<GamePhase>>,
@@ -415,25 +413,6 @@ fn game_setup(
     cursor_options.visible = false;
     cursor_options.grab_mode = bevy::window::CursorGrabMode::Locked;
 
-    commands.spawn((
-        RigidBody::Static,
-        DespawnOnExit(GameState::Game),
-        Transform::from_xyz(0.0, 0.0, -20.0)
-            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
-        Mesh3d(meshes.add(Extrusion::new(
-            Triangle2d::new(
-                Vec2::new(0.0, 0.0),
-                Vec2::new(6.0, 0.0),
-                Vec2::new(3.0, 2.0),
-            ),
-            2.0,
-        ))),
-        MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
-        ColliderConstructor::ConvexHullFromMesh,
-        CollidingEntities::default(),
-        RampMarker,
-    ));
-
     let cubemap_handle: Handle<Image> = asset_server.load(CUBEMAPS[0].0);
 
     let skybox = Skybox {
@@ -452,36 +431,6 @@ fn game_setup(
         DespawnOnExit::<GameState>(GameState::Game),
         Transform::from_xyz(0.0, 4.5, 9.0).looking_at(Vec3::ZERO, Vec3::Y),
         skybox,
-    ));
-
-    commands.spawn((
-        RigidBody::Static,
-        AngularVelocity(Vec3::new(2.5, 3.5, 1.5)),
-        Collider::cuboid(1.0, 1.0, 1.0),
-        Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
-        MeshMaterial3d::<StandardMaterial>(materials.add(Color::srgb_u8(255, 144, 255))),
-        Transform::from_xyz(-3.0, 0.5, -30.0),
-        DespawnOnExit(GameState::Game),
-        EnemyMarker,
-    ));
-
-    // A potato standing upright on the road, facing the camera.
-    // The image is 900x637, so keep that aspect ratio to avoid stretching it.
-    let potato_width = 1.5;
-    let potato_height = 3.;
-    commands.spawn((
-        RigidBody::Static,
-        Sensor,
-        Collider::cuboid(potato_width, potato_height, 0.2),
-        Mesh3d(meshes.add(Rectangle::new(potato_width, potato_height))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color_texture: Some(asset_server.load("textures/potato.png")),
-            alpha_mode: AlphaMode::Mask(0.5),
-            ..default()
-        })),
-        Transform::from_xyz(3.0, 1.5, -30.0),
-        DespawnOnExit(GameState::Game),
-        FoodMarker,
     ));
 }
 
@@ -508,15 +457,6 @@ fn scene() -> impl SceneList {
         LockedAxes::new().lock_rotation_x().lock_rotation_y().lock_rotation_z()
         LinearVelocity(Vec3::new(0.0, 0.0, 0.0))
         CollidingEntities::default()
-        --
-        #Blocker
-        RigidBody::Static
-        AngularVelocity(Vec3::new(2.5, 3.5, 1.5))
-        Collider::cuboid(1.0, 1.0, 1.0)
-        Mesh3d(asset_value(Cuboid::new(1.0, 1.0, 1.0)))
-        MeshMaterial3d::<StandardMaterial>(asset_value(Color::srgb_u8(124, 144, 255)))
-        Transform::from_xyz(0.0, 0.5, -10.0)
-        DespawnOnExit::<GameState>(GameState::Game)
         --
         DirectionalLight {
             illuminance: light_consts::lux::OVERCAST_DAY,
