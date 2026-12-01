@@ -2,8 +2,8 @@ use bevy::{audio::Volume as AudioVolume, prelude::*};
 
 use super::{GameState, Volume};
 
-const MENU_MUSIC: &str = "music/menu.ogg";
-const GAME_MUSIC: &str = "music/fast_is_fast.ogg";
+const MENU_MUSIC: &str = "music/title_theme.ogg";
+const GAME_MUSIC: &str = "music/decisive_battle.ogg";
 const MAX_VOLUME_SETTING: f32 = 9.0;
 
 #[derive(Component)]
