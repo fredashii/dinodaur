@@ -83,6 +83,7 @@ const MOVEMENT_SIDE_SPEED_SCALAR: f32 = 0.013;
 const MAX_SIDEWAYS_SPEED: f32 = 40.0;
 const DECAY_RATE: f32 = 20.0;
 
+const BASE_SPEED: f32 = 30.0;
 const ACCELERATION: f32 = 20.0;
 const DEACCELERATION: f32 = 1000.0;
 
@@ -273,15 +274,15 @@ fn update_player(
                 velocity.y = -5.0;
             }
             if player.time == 0.0 {
-                if velocity.z >= -20.0 {
+                if velocity.z >= -BASE_SPEED {
                     velocity.z -= ACCELERATION * time.delta_secs();
-                    if velocity.z < -20.0 {
-                        velocity.z = -20.0
+                    if velocity.z < -BASE_SPEED {
+                        velocity.z = -BASE_SPEED
                     }
                 } else {
                     velocity.z += DEACCELERATION * time.delta_secs();
-                    if velocity.z > -20.0 {
-                        velocity.z = -20.0
+                    if velocity.z > -BASE_SPEED {
+                        velocity.z = -BASE_SPEED
                     }
                 }
             } else if player.time > 0.0 {
