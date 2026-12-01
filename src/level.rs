@@ -1,3 +1,5 @@
+use std::{collections::hash_map::RandomState, hash::BuildHasher};
+
 use avian3d::prelude::*;
 use bevy::{
     gltf::GltfAssetLabel,
@@ -23,6 +25,26 @@ const BARRIER_MODEL_LENGTH: f32 = 1.806;
 const BARRIER_HEIGHT: f32 = 1.0;
 const BARRIER_THICKNESS: f32 = 0.628;
 
+const FOOD_SCALE: f32 = 1.75;
+const FOOD_SIZE: f32 = 1.2 * FOOD_SCALE;
+const FOOD_HOVER: f32 = 1.0;
+const FOOD_BOB_HEIGHT: f32 = 0.25;
+const FOOD_BOB_SPEED: f32 = 2.0;
+const FOOD_SPIN_SPEED: f32 = 1.5;
+const FOOD_PALETTE_TEXTURE: &str = "textures/food/palette.png";
+const FOOD_CUTOUT_TEXTURE: &str = "textures/food/textures_food.png";
+const FOODS: &[(&str, FoodTexture)] = &[
+    ("bread", FoodTexture::Palette),
+    ("burger", FoodTexture::Palette),
+    ("chicken", FoodTexture::Palette),
+    ("chips", FoodTexture::Palette),
+    ("cupcake", FoodTexture::Palette),
+    ("french_fries", FoodTexture::Cutout),
+    ("pizza", FoodTexture::Palette),
+    ("nugget", FoodTexture::Cutout),
+    ("pretzel", FoodTexture::Palette),
+];
+
 const LEVEL_1: &str = include_str!("../assets/levels/level1.txt");
 const LEVEL_1_OBJECTS: &str = include_str!("../assets/levels/level1_objects.txt");
 
@@ -30,6 +52,24 @@ const LEVEL_1_OBJECTS: &str = include_str!("../assets/levels/level1_objects.txt"
 struct Cell {
     height: f32,
     column: f32,
+}
+
+#[derive(Clone, Copy)]
+enum FoodTexture {
+    Palette,
+    Cutout,
+}
+
+struct FoodAssets {
+    meshes: Vec<(Handle<Mesh>, FoodTexture)>,
+    palette: Handle<StandardMaterial>,
+    cutout: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+struct FoodModel {
+    base_y: f32,
+    phase: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -43,7 +83,8 @@ enum Object {
 type Row = [Option<Cell>; LANES];
 
 pub fn level_plugin(app: &mut App) {
-    app.add_systems(OnEnter(GameState::Game), spawn_level);
+    app.add_systems(OnEnter(GameState::Game), spawn_level)
+        .add_systems(Update, animate_food.run_if(in_state(GameState::Game)));
 }
 
 fn column_x(column: f32) -> f32 {
@@ -149,6 +190,7 @@ fn spawn_level(
         &rows,
     );
 
+    let food = load_food(&asset_server, &mut materials);
     for (row, (cells, objects)) in rows.iter().zip(&objects).enumerate() {
         for lane in 0..LANES {
             let Some(object) = objects[lane] else {
@@ -162,9 +204,9 @@ fn spawn_level(
             };
             spawn_object(
                 &mut commands,
-                &asset_server,
                 &mut meshes,
                 &mut materials,
+                &food,
                 object,
                 cell_position(row, cell),
             );
@@ -335,11 +377,60 @@ fn spawn_piece(
     ));
 }
 
+fn load_food(asset_server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> FoodAssets {
+    let load_texture = |path: &'static str| {
+        asset_server
+            .load_builder()
+            .with_settings(|settings: &mut ImageLoaderSettings| {
+                settings.sampler = ImageSampler::nearest();
+            })
+            .load(path)
+    };
+
+    FoodAssets {
+        meshes: FOODS
+            .iter()
+            .map(|&(name, texture)| {
+                let mesh = asset_server.load(
+                    GltfAssetLabel::Primitive {
+                        mesh: 0,
+                        primitive: 0,
+                    }
+                    .from_asset(format!("models/food/{name}.glb")),
+                );
+                (mesh, texture)
+            })
+            .collect(),
+        palette: materials.add(StandardMaterial {
+            base_color_texture: Some(load_texture(FOOD_PALETTE_TEXTURE)),
+            perceptual_roughness: 0.7,
+            ..default()
+        }),
+        cutout: materials.add(StandardMaterial {
+            base_color_texture: Some(load_texture(FOOD_CUTOUT_TEXTURE)),
+            perceptual_roughness: 0.7,
+            alpha_mode: AlphaMode::Mask(0.5),
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        }),
+    }
+}
+
+fn animate_food(time: Res<Time>, mut models: Query<(&mut Transform, &FoodModel)>) {
+    let t = time.elapsed_secs();
+    for (mut transform, model) in &mut models {
+        let bob = 0.5 + 0.5 * (t * FOOD_BOB_SPEED + model.phase).sin();
+        transform.translation.y = model.base_y + FOOD_BOB_HEIGHT * bob;
+        transform.rotation = Quat::from_rotation_y(t * FOOD_SPIN_SPEED + model.phase);
+    }
+}
+
 fn spawn_object(
     commands: &mut Commands,
-    asset_server: &AssetServer,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    food: &FoodAssets,
     object: Object,
     ground: Vec3,
 ) {
@@ -368,22 +459,31 @@ fn spawn_object(
             ));
         }
         Object::Food => {
-            // The image is 900x637, so keep that aspect ratio to avoid stretching it.
-            let potato_width = 1.5;
-            let potato_height = 3.;
+            let index = RandomState::new().hash_one(()) as usize % food.meshes.len();
+            let (mesh, texture) = &food.meshes[index];
+            let material = match texture {
+                FoodTexture::Palette => food.palette.clone(),
+                FoodTexture::Cutout => food.cutout.clone(),
+            };
+            let height = FOOD_HOVER + FOOD_SIZE + FOOD_BOB_HEIGHT;
+            let base_y = FOOD_HOVER - height / 2.0;
             commands.spawn((
                 RigidBody::Static,
                 Sensor,
-                Collider::cuboid(potato_width, potato_height, 0.2),
-                Mesh3d(meshes.add(Rectangle::new(potato_width, potato_height))),
-                MeshMaterial3d(materials.add(StandardMaterial {
-                    base_color_texture: Some(asset_server.load("textures/potato.png")),
-                    alpha_mode: AlphaMode::Mask(0.5),
-                    ..default()
-                })),
-                Transform::from_translation(ground + Vec3::Y * (potato_height / 2.0)),
+                Collider::cuboid(FOOD_SIZE, height, FOOD_SIZE),
+                Transform::from_translation(ground + Vec3::Y * (height / 2.0)),
+                Visibility::default(),
                 DespawnOnExit(GameState::Game),
                 FoodMarker,
+                children![(
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material),
+                    Transform::from_xyz(0.0, base_y, 0.0).with_scale(Vec3::splat(FOOD_SCALE)),
+                    FoodModel {
+                        base_y,
+                        phase: ground.z * 0.37 + ground.x,
+                    },
+                )],
             ));
         }
         Object::SpeedUp => {
