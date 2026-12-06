@@ -25,6 +25,12 @@ const BARRIER_MODEL_LENGTH: f32 = 1.806;
 const BARRIER_HEIGHT: f32 = 1.0;
 const BARRIER_THICKNESS: f32 = 0.628;
 
+const STREET_PROPS_MODEL: &str = "models/street_props.glb";
+const HYDRANT_MESH: usize = 4;
+const HYDRANT_SCALE: f32 = 2.5;
+const HYDRANT_HEIGHT: f32 = 0.732 * HYDRANT_SCALE;
+const HYDRANT_RADIUS: f32 = 0.21 * HYDRANT_SCALE;
+
 const FOOD_SCALE: f32 = 1.75;
 const FOOD_SIZE: f32 = 1.2 * FOOD_SCALE;
 const FOOD_HOVER: f32 = 1.0;
@@ -64,6 +70,11 @@ struct FoodAssets {
     meshes: Vec<(Handle<Mesh>, FoodTexture)>,
     palette: Handle<StandardMaterial>,
     cutout: Handle<StandardMaterial>,
+}
+
+struct HydrantAssets {
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
@@ -191,6 +202,7 @@ fn spawn_level(
     );
 
     let food = load_food(&asset_server, &mut materials);
+    let hydrant = load_hydrant(&asset_server, &mut materials);
     for (row, (cells, objects)) in rows.iter().zip(&objects).enumerate() {
         for lane in 0..LANES {
             let Some(object) = objects[lane] else {
@@ -207,6 +219,7 @@ fn spawn_level(
                 &mut meshes,
                 &mut materials,
                 &food,
+                &hydrant,
                 object,
                 cell_position(row, cell),
             );
@@ -417,6 +430,32 @@ fn load_food(asset_server: &AssetServer, materials: &mut Assets<StandardMaterial
     }
 }
 
+fn load_hydrant(
+    asset_server: &AssetServer,
+    materials: &mut Assets<StandardMaterial>,
+) -> HydrantAssets {
+    HydrantAssets {
+        mesh: asset_server.load(
+            GltfAssetLabel::Primitive {
+                mesh: HYDRANT_MESH,
+                primitive: 0,
+            }
+            .from_asset(STREET_PROPS_MODEL),
+        ),
+        material: materials.add(StandardMaterial {
+            base_color_texture: Some(
+                asset_server.load(GltfAssetLabel::Texture(0).from_asset(STREET_PROPS_MODEL)),
+            ),
+            normal_map_texture: Some(
+                asset_server.load(GltfAssetLabel::Texture(3).from_asset(STREET_PROPS_MODEL)),
+            ),
+            metallic: 0.0,
+            perceptual_roughness: 0.6,
+            ..default()
+        }),
+    }
+}
+
 fn animate_food(time: Res<Time>, mut models: Query<(&mut Transform, &FoodModel)>) {
     let t = time.elapsed_secs();
     for (mut transform, model) in &mut models {
@@ -431,21 +470,11 @@ fn spawn_object(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     food: &FoodAssets,
+    hydrant: &HydrantAssets,
     object: Object,
     ground: Vec3,
 ) {
     match object {
-        Object::Blocker => {
-            commands.spawn((
-                RigidBody::Static,
-                AngularVelocity(Vec3::new(2.5, 3.5, 1.5)),
-                Collider::cuboid(1.0, 1.0, 1.0),
-                Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
-                MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
-                Transform::from_translation(ground + Vec3::Y * 0.5),
-                DespawnOnExit(GameState::Game),
-            ));
-        }
         Object::Enemy => {
             commands.spawn((
                 RigidBody::Static,
@@ -456,6 +485,22 @@ fn spawn_object(
                 Transform::from_translation(ground + Vec3::Y * 0.5),
                 DespawnOnExit(GameState::Game),
                 EnemyMarker,
+            ));
+        }
+        Object::Blocker => {
+            commands.spawn((
+                RigidBody::Static,
+                Collider::cylinder(HYDRANT_RADIUS, HYDRANT_HEIGHT),
+                Transform::from_translation(ground + Vec3::Y * (HYDRANT_HEIGHT / 2.0)),
+                Visibility::default(),
+                DespawnOnExit(GameState::Game),
+                children![(
+                    Mesh3d(hydrant.mesh.clone()),
+                    MeshMaterial3d(hydrant.material.clone()),
+                    Transform::from_xyz(0.0, -HYDRANT_HEIGHT / 2.0, 0.0)
+                        .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+                        .with_scale(Vec3::splat(HYDRANT_SCALE)),
+                )],
             ));
         }
         Object::Food => {
