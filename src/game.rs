@@ -79,7 +79,7 @@ const CUBEMAPS: &[(&str, CompressedImageFormats)] =
 
 const FALL_DEATH_Y: f32 = -10.0;
 
-const MOVEMENT_SIDE_SPEED_SCALAR: f32 = 0.013;
+const MOVEMENT_SIDE_SPEED_SCALAR: f32 = 0.022;
 const MAX_SIDEWAYS_SPEED: f32 = 40.0;
 const DECAY_RATE: f32 = 20.0;
 
