@@ -1,6 +1,6 @@
 use bevy::{audio::Volume as AudioVolume, prelude::*};
 
-use super::{GameState, Volume};
+use super::{GamePhase, GameState, Volume};
 
 const MENU_MUSIC: &str = "music/title_theme.ogg";
 const GAME_MUSIC: &str = "music/decisive_battle.ogg";
@@ -9,10 +9,29 @@ const MAX_VOLUME_SETTING: f32 = 9.0;
 #[derive(Component)]
 struct Music;
 
+#[derive(Component)]
+pub struct GameMusic;
+
+#[derive(Resource)]
+struct GameMusicHandle(Handle<AudioSource>);
+
 pub fn music_plugin(app: &mut App) {
-    app.add_systems(OnEnter(GameState::Menu), play_menu_music)
-        .add_systems(OnEnter(GameState::Game), play_game_music)
+    app.add_systems(Startup, load_game_music)
+        .add_systems(OnEnter(GameState::Menu), play_menu_music)
+        .add_systems(
+            OnTransition {
+                exited: GamePhase::PreGame,
+                entered: GamePhase::InGame,
+            },
+            play_game_music,
+        )
+        .add_systems(OnEnter(GamePhase::PauseGame), pause_game_music)
+        .add_systems(OnExit(GamePhase::PauseGame), resume_game_music)
         .add_systems(Update, apply_volume_setting);
+}
+
+fn load_game_music(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(GameMusicHandle(asset_server.load(GAME_MUSIC)));
 }
 
 fn music_volume(volume: &Volume) -> AudioVolume {
@@ -20,26 +39,35 @@ fn music_volume(volume: &Volume) -> AudioVolume {
 }
 
 fn play_menu_music(mut commands: Commands, asset_server: Res<AssetServer>, volume: Res<Volume>) {
-    spawn_music(&mut commands, &asset_server, &volume, MENU_MUSIC, GameState::Menu);
+    commands.spawn(music_bundle(asset_server.load(MENU_MUSIC), &volume, GameState::Menu));
 }
 
-fn play_game_music(mut commands: Commands, asset_server: Res<AssetServer>, volume: Res<Volume>) {
-    spawn_music(&mut commands, &asset_server, &volume, GAME_MUSIC, GameState::Game);
-}
-
-fn spawn_music(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    volume: &Volume,
-    path: &'static str,
-    state: GameState,
-) {
+fn play_game_music(mut commands: Commands, music: Res<GameMusicHandle>, volume: Res<Volume>) {
     commands.spawn((
+        music_bundle(music.0.clone(), &volume, GameState::Game),
+        GameMusic,
+    ));
+}
+
+fn pause_game_music(sinks: Query<&AudioSink, With<GameMusic>>) {
+    for sink in &sinks {
+        sink.pause();
+    }
+}
+
+fn resume_game_music(sinks: Query<&AudioSink, With<GameMusic>>) {
+    for sink in &sinks {
+        sink.play();
+    }
+}
+
+fn music_bundle(source: Handle<AudioSource>, volume: &Volume, state: GameState) -> impl Bundle {
+    (
         Music,
-        AudioPlayer::new(asset_server.load(path)),
+        AudioPlayer::new(source),
         PlaybackSettings::LOOP.with_volume(music_volume(volume)),
         DespawnOnExit(state),
-    ));
+    )
 }
 
 fn apply_volume_setting(volume: Res<Volume>, mut sinks: Query<&mut AudioSink, With<Music>>) {

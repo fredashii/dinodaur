@@ -12,7 +12,7 @@ use bevy::{
     window::CursorOptions,
 };
 
-use crate::menu;
+use crate::{menu, music::GameMusic};
 use avian3d::prelude::*;
 
 use super::{GamePhase, GameState, TEXT_COLOR};
@@ -53,7 +53,7 @@ pub fn game_plugin(app: &mut App) {
 struct OnGameScreen;
 
 #[derive(Component, Clone, Default)]
-struct Player {
+pub(crate) struct Player {
     time: f32,
     health: f32,
     food_counter: i32,
@@ -83,9 +83,12 @@ const MOVEMENT_SIDE_SPEED_SCALAR: f32 = 0.022;
 const MAX_SIDEWAYS_SPEED: f32 = 40.0;
 const DECAY_RATE: f32 = 20.0;
 
-const BASE_SPEED: f32 = 45.0;
+const BASE_SPEED: f32 = 60.0;
 const ACCELERATION: f32 = 20.0;
 const DEACCELERATION: f32 = 1000.0;
+const SYNC_STRENGTH: f32 = 2.0;
+const MAX_SYNC_CATCH_UP: f32 = 20.0;
+const MAX_SYNC_SLOW_DOWN: f32 = 15.0;
 
 const ANIMATION_RUN: usize = 0;
 const ANIMATION_BITE: usize = 1;
@@ -258,11 +261,28 @@ fn get_collisions(
     }
 }
 
+fn synced_speed(music: Option<&AudioSink>, travelled: f32) -> f32 {
+    let Some(music) = music else {
+        return BASE_SPEED;
+    };
+    let t = music.position().as_secs_f32();
+    let ramp_time = BASE_SPEED / ACCELERATION;
+    let expected = if t < ramp_time {
+        0.5 * ACCELERATION * t * t
+    } else {
+        BASE_SPEED * (t - ramp_time / 2.0)
+    };
+    BASE_SPEED
+        + ((expected - travelled) * SYNC_STRENGTH).clamp(-MAX_SYNC_SLOW_DOWN, MAX_SYNC_CATCH_UP)
+}
+
 fn update_player(
     mut query: Query<(&mut LinearVelocity, &mut Player, &Transform), With<Player>>,
+    music: Query<&AudioSink, With<GameMusic>>,
     time: Res<Time>,
 ) {
     for (mut velocity, mut player, transform) in &mut query {
+        let target_speed = synced_speed(music.single().ok(), -transform.translation.z);
         if transform.translation.y < FALL_DEATH_Y {
             player.health = 0.0;
         }
@@ -274,15 +294,15 @@ fn update_player(
                 velocity.y = -5.0;
             }
             if player.time == 0.0 {
-                if velocity.z >= -BASE_SPEED {
+                if velocity.z >= -target_speed {
                     velocity.z -= ACCELERATION * time.delta_secs();
-                    if velocity.z < -BASE_SPEED {
-                        velocity.z = -BASE_SPEED
+                    if velocity.z < -target_speed {
+                        velocity.z = -target_speed
                     }
                 } else {
                     velocity.z += DEACCELERATION * time.delta_secs();
-                    if velocity.z > -BASE_SPEED {
-                        velocity.z = -BASE_SPEED
+                    if velocity.z > -target_speed {
+                        velocity.z = -target_speed
                     }
                 }
             } else if player.time > 0.0 {

@@ -8,6 +8,7 @@ mod game;
 mod level;
 mod menu;
 mod music;
+mod recording;
 mod splash;
 
 const TEXT_COLOR: Color = Color::srgb_u8(47, 56, 42);
@@ -66,6 +67,7 @@ fn main() {
             game::game_plugin,
             level::level_plugin,
             music::music_plugin,
+            recording::recording_plugin,
             // Slowly rotates the skybox.
             galaxy::galaxy_plugin,
         ))

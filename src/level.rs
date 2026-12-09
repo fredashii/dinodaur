@@ -1,25 +1,31 @@
-use std::{collections::hash_map::RandomState, hash::BuildHasher};
+use std::{
+    collections::{HashMap, hash_map::RandomState},
+    hash::BuildHasher,
+};
 
 use avian3d::prelude::*;
 use bevy::{
     gltf::GltfAssetLabel,
     image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
     math::Affine2,
+    mesh::VertexAttributeValues,
     prelude::*,
+    render::render_resource::Face,
 };
 
 use super::{
     GameState,
     game::{EnemyMarker, FoodMarker, RampMarker},
+    recording::RecordMode,
 };
 
-const LANES: usize = 7;
-const LANE_WIDTH: f32 = 1.5;
+pub(crate) const LANES: usize = 7;
+pub(crate) const LANE_WIDTH: f32 = 1.5;
 const ROAD_WIDTH: f32 = LANE_WIDTH * LANES as f32;
 const ROAD_THICKNESS: f32 = 0.05;
-const ROW_LENGTH: f32 = 20.0;
+pub(crate) const ROW_LENGTH: f32 = 20.0;
 const HEIGHT_STEP: f32 = 1.0;
-const LEVEL_START_Z: f32 = 20.0;
+pub(crate) const LEVEL_START_Z: f32 = 28.0;
 const BARRIER_MODEL: &str = "models/jersey_barrier.glb";
 const BARRIER_MODEL_LENGTH: f32 = 1.806;
 const BARRIER_HEIGHT: f32 = 1.0;
@@ -37,6 +43,11 @@ const FOOD_HOVER: f32 = 1.0;
 const FOOD_BOB_HEIGHT: f32 = 0.25;
 const FOOD_BOB_SPEED: f32 = 2.0;
 const FOOD_SPIN_SPEED: f32 = 1.5;
+const FOOD_OUTLINE_WIDTH: f32 = 0.012;
+const FOOD_GLOW_WIDTH: f32 = 0.035;
+const FOOD_OUTLINE_COLOR: Color = Color::srgb(1.0, 0.85, 0.2);
+const FOOD_OUTLINE_EMISSIVE: f32 = 4.0;
+const FOOD_GLOW_ALPHA: f32 = 0.5;
 const FOOD_PALETTE_TEXTURE: &str = "textures/food/palette.png";
 const FOOD_CUTOUT_TEXTURE: &str = "textures/food/textures_food.png";
 const FOODS: &[(&str, FoodTexture)] = &[
@@ -66,11 +77,29 @@ enum FoodTexture {
     Cutout,
 }
 
+struct FoodMesh {
+    mesh: Handle<Mesh>,
+    texture: FoodTexture,
+    outline: Handle<Mesh>,
+    glow: Handle<Mesh>,
+}
+
 struct FoodAssets {
-    meshes: Vec<(Handle<Mesh>, FoodTexture)>,
+    meshes: Vec<FoodMesh>,
     palette: Handle<StandardMaterial>,
     cutout: Handle<StandardMaterial>,
+    outline: Handle<StandardMaterial>,
+    glow: Handle<StandardMaterial>,
 }
+
+struct PendingShell {
+    source: Handle<Mesh>,
+    shell: Handle<Mesh>,
+    width: f32,
+}
+
+#[derive(Resource, Default)]
+struct PendingShells(Vec<PendingShell>);
 
 struct HydrantAssets {
     mesh: Handle<Mesh>,
@@ -94,8 +123,12 @@ enum Object {
 type Row = [Option<Cell>; LANES];
 
 pub fn level_plugin(app: &mut App) {
-    app.add_systems(OnEnter(GameState::Game), spawn_level)
-        .add_systems(Update, animate_food.run_if(in_state(GameState::Game)));
+    app.init_resource::<PendingShells>()
+        .add_systems(OnEnter(GameState::Game), spawn_level)
+        .add_systems(
+            Update,
+            (build_shells, animate_food).run_if(in_state(GameState::Game)),
+        );
 }
 
 fn column_x(column: f32) -> f32 {
@@ -182,8 +215,10 @@ fn spawn_level(
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pending_shells: ResMut<PendingShells>,
+    record_mode: Option<Res<RecordMode>>,
 ) {
-    let rows = parse_grid(LEVEL_1, "level", parse_cell);
+    let mut rows = parse_grid(LEVEL_1, "level", parse_cell);
     let objects = parse_grid(LEVEL_1_OBJECTS, "objects", |text, _| parse_object(text));
     if objects.len() != rows.len() {
         panic!(
@@ -191,6 +226,10 @@ fn spawn_level(
             objects.len(),
             rows.len()
         );
+    }
+
+    if record_mode.is_some() {
+        fill_holes(&mut rows);
     }
 
     spawn_road(
@@ -201,7 +240,11 @@ fn spawn_level(
         &rows,
     );
 
-    let food = load_food(&asset_server, &mut materials);
+    if record_mode.is_some() {
+        return;
+    }
+
+    let food = load_food(&asset_server, &meshes, &mut materials, &mut pending_shells);
     let hydrant = load_hydrant(&asset_server, &mut materials);
     for (row, (cells, objects)) in rows.iter().zip(&objects).enumerate() {
         for lane in 0..LANES {
@@ -223,6 +266,24 @@ fn spawn_level(
                 object,
                 cell_position(row, cell),
             );
+        }
+    }
+}
+
+fn fill_holes(rows: &mut [Row]) {
+    let mut height = 0.0;
+    for row in rows {
+        height = row
+            .iter()
+            .flatten()
+            .map(|cell| cell.height)
+            .reduce(f32::max)
+            .unwrap_or(height);
+        for (lane, cell) in row.iter_mut().enumerate() {
+            cell.get_or_insert(Cell {
+                height,
+                column: lane as f32,
+            });
         }
     }
 }
@@ -390,7 +451,12 @@ fn spawn_piece(
     ));
 }
 
-fn load_food(asset_server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> FoodAssets {
+fn load_food(
+    asset_server: &AssetServer,
+    meshes: &Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    pending_shells: &mut PendingShells,
+) -> FoodAssets {
     let load_texture = |path: &'static str| {
         asset_server
             .load_builder()
@@ -411,7 +477,23 @@ fn load_food(asset_server: &AssetServer, materials: &mut Assets<StandardMaterial
                     }
                     .from_asset(format!("models/food/{name}.glb")),
                 );
-                (mesh, texture)
+                let mut shell = |width| {
+                    let shell = meshes.reserve_handle();
+                    pending_shells.0.push(PendingShell {
+                        source: mesh.clone(),
+                        shell: shell.clone(),
+                        width,
+                    });
+                    shell
+                };
+                let outline = shell(FOOD_OUTLINE_WIDTH);
+                let glow = shell(FOOD_GLOW_WIDTH);
+                FoodMesh {
+                    mesh,
+                    texture,
+                    outline,
+                    glow,
+                }
             })
             .collect(),
         palette: materials.add(StandardMaterial {
@@ -427,7 +509,71 @@ fn load_food(asset_server: &AssetServer, materials: &mut Assets<StandardMaterial
             cull_mode: None,
             ..default()
         }),
+        outline: materials.add(StandardMaterial {
+            base_color: FOOD_OUTLINE_COLOR,
+            emissive: FOOD_OUTLINE_COLOR.to_linear() * FOOD_OUTLINE_EMISSIVE,
+            unlit: true,
+            cull_mode: Some(Face::Front),
+            ..default()
+        }),
+        glow: materials.add(StandardMaterial {
+            base_color: FOOD_OUTLINE_COLOR.with_alpha(FOOD_GLOW_ALPHA),
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            cull_mode: Some(Face::Front),
+            ..default()
+        }),
     }
+}
+
+fn build_shells(mut pending: ResMut<PendingShells>, mut meshes: ResMut<Assets<Mesh>>) {
+    if pending.0.is_empty() {
+        return;
+    }
+    pending.0.retain(|entry| {
+        let Some(source) = meshes.get(&entry.source) else {
+            return true;
+        };
+        let Some(shell) = shell_mesh(source, entry.width) else {
+            warn!("couldn't build an outline for {:?}", entry.source.path());
+            return false;
+        };
+        meshes.insert(&entry.shell, shell).is_err()
+    });
+}
+
+fn shell_mesh(source: &Mesh, width: f32) -> Option<Mesh> {
+    let Ok(VertexAttributeValues::Float32x3(positions)) =
+        source.try_attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return None;
+    };
+    let Ok(VertexAttributeValues::Float32x3(normals)) =
+        source.try_attribute(Mesh::ATTRIBUTE_NORMAL)
+    else {
+        return None;
+    };
+
+    let key = |p: &[f32; 3]| p.map(|v| (v * 10_000.0).round() as i32);
+    let mut smoothed: HashMap<[i32; 3], Vec3> = HashMap::new();
+    for (position, normal) in positions.iter().zip(normals) {
+        *smoothed.entry(key(position)).or_default() += Vec3::from_array(*normal);
+    }
+
+    let pushed: Vec<[f32; 3]> = positions
+        .iter()
+        .zip(normals)
+        .map(|(position, normal)| {
+            let direction = smoothed[&key(position)]
+                .try_normalize()
+                .unwrap_or(Vec3::from_array(*normal));
+            (Vec3::from_array(*position) + direction * width).to_array()
+        })
+        .collect();
+
+    let mut shell = source.clone();
+    shell.insert_attribute(Mesh::ATTRIBUTE_POSITION, pushed);
+    Some(shell)
 }
 
 fn load_hydrant(
@@ -505,8 +651,8 @@ fn spawn_object(
         }
         Object::Food => {
             let index = RandomState::new().hash_one(()) as usize % food.meshes.len();
-            let (mesh, texture) = &food.meshes[index];
-            let material = match texture {
+            let food_mesh = &food.meshes[index];
+            let material = match food_mesh.texture {
                 FoodTexture::Palette => food.palette.clone(),
                 FoodTexture::Cutout => food.cutout.clone(),
             };
@@ -521,13 +667,23 @@ fn spawn_object(
                 DespawnOnExit(GameState::Game),
                 FoodMarker,
                 children![(
-                    Mesh3d(mesh.clone()),
+                    Mesh3d(food_mesh.mesh.clone()),
                     MeshMaterial3d(material),
                     Transform::from_xyz(0.0, base_y, 0.0).with_scale(Vec3::splat(FOOD_SCALE)),
                     FoodModel {
                         base_y,
                         phase: ground.z * 0.37 + ground.x,
                     },
+                    children![
+                        (
+                            Mesh3d(food_mesh.outline.clone()),
+                            MeshMaterial3d(food.outline.clone()),
+                        ),
+                        (
+                            Mesh3d(food_mesh.glow.clone()),
+                            MeshMaterial3d(food.glow.clone()),
+                        ),
+                    ],
                 )],
             ));
         }

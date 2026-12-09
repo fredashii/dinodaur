@@ -1,0 +1,4 @@
+demucs
+librosa
+soundfile
+basic-pitch
