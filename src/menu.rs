@@ -9,7 +9,7 @@ use bevy::{
     ui_widgets::{Activate, ActivateOnPress, Button, RadioButton, RadioGroup, ValueChange},
 };
 
-use crate::GamePhase;
+use crate::{GamePhase, level::CurrentLevel};
 
 use super::{DisplayQuality, GameState, Setting, TEXT_COLOR, Volume};
 
@@ -86,7 +86,7 @@ pub const PRESSED_BUTTON: Color = Color::srgb(0.35, 0.75, 0.35);
 // All actions that can be triggered from a button click
 #[derive(Component)]
 pub enum MenuButtonAction {
-    Play,
+    Play(CurrentLevel),
     Settings,
     SettingsDisplay,
     SettingsSound,
@@ -256,11 +256,26 @@ fn main_menu_setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                     ActivateOnPress,
                     button_node.clone(),
                     BackgroundColor(NORMAL_BUTTON),
-                    MenuButtonAction::Play,
+                    MenuButtonAction::Play(CurrentLevel::One),
                     children![
-                        (ImageNode::new(right_icon), button_icon_node.clone()),
+                        (ImageNode::new(right_icon.clone()), button_icon_node.clone()),
                         (
-                            Text::new("New Game"),
+                            Text::new(CurrentLevel::One.name()),
+                            button_text_font.clone(),
+                            TextColor(TEXT_COLOR),
+                        ),
+                    ]
+                ),
+                (
+                    Button,
+                    ActivateOnPress,
+                    button_node.clone(),
+                    BackgroundColor(NORMAL_BUTTON),
+                    MenuButtonAction::Play(CurrentLevel::Two),
+                    children![
+                        (ImageNode::new(right_icon.clone()), button_icon_node.clone()),
+                        (
+                            Text::new(CurrentLevel::Two.name()),
                             button_text_font.clone(),
                             TextColor(TEXT_COLOR),
                         ),
@@ -536,6 +551,7 @@ fn on_button_activate_update_states(
     mut menu_state: ResMut<NextState<MenuState>>,
     mut game_state: ResMut<NextState<GameState>>,
     mut game_phase: ResMut<NextState<GamePhase>>,
+    mut commands: Commands,
 ) {
     bevy::log::info!("Inside the on button activate update status");
     if let Ok(menu_button_action) = action_q.get(event.entity) {
@@ -543,7 +559,8 @@ fn on_button_activate_update_states(
             MenuButtonAction::Quit => {
                 app_exit_writer.write(AppExit::Success);
             }
-            MenuButtonAction::Play => {
+            MenuButtonAction::Play(level) => {
+                commands.insert_resource(*level);
                 game_state.set(GameState::Game);
                 game_phase.set(GamePhase::PreGame);
                 menu_state.set(MenuState::Disabled);

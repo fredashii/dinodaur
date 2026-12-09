@@ -11,7 +11,7 @@ from basic_pitch.inference import predict
 
 SR = 22050
 HOP = 256
-MELODY_MIN_PITCH = 55
+DEFAULT_MELODY_MIN_PITCH = 55
 MELODY_MIN_AMPLITUDE = 0.3
 
 
@@ -50,12 +50,12 @@ def fit_eighth_grid(onsets, frame_rate, duration):
     return eighth, first
 
 
-def melody_line(notes, first, eighth, count):
+def melody_line(notes, first, eighth, count, min_pitch):
     pitches, starts, lengths = [None] * count, [False] * count, [0] * count
     for k in range(count):
         t0 = first + k * eighth - 0.06
         t1 = t0 + eighth
-        usable = [n for n in notes if n[2] >= MELODY_MIN_PITCH and n[3] > MELODY_MIN_AMPLITUDE]
+        usable = [n for n in notes if n[2] >= min_pitch and n[3] > MELODY_MIN_AMPLITUDE]
         starting = [n for n in usable if t0 <= n[0] < t1]
         if starting:
             note = max(starting, key=lambda n: n[2] + 12 * n[3])
@@ -71,6 +71,7 @@ def melody_line(notes, first, eighth, count):
 def main():
     song = Path(sys.argv[1])
     output = Path(sys.argv[2])
+    min_pitch = int(sys.argv[3]) if len(sys.argv) > 3 else DEFAULT_MELODY_MIN_PITCH
     with tempfile.TemporaryDirectory() as scratch:
         stems = separate(song, Path(scratch))
         mix, _ = librosa.load(song, sr=SR, mono=True)
@@ -94,7 +95,7 @@ def main():
     kick = normalised(spectral_flux(drums, 0, 120))
     snare = normalised(spectral_flux(drums, 180, 2500))
     hat = normalised(spectral_flux(drums, 6000, SR / 2))
-    pitches, starts, lengths = melody_line(notes, first, eighth, count)
+    pitches, starts, lengths = melody_line(notes, first, eighth, count, min_pitch)
 
     output.write_text(
         json.dumps(

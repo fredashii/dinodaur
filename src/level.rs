@@ -23,9 +23,7 @@ pub(crate) const LANES: usize = 7;
 pub(crate) const LANE_WIDTH: f32 = 1.5;
 const ROAD_WIDTH: f32 = LANE_WIDTH * LANES as f32;
 const ROAD_THICKNESS: f32 = 0.05;
-pub(crate) const ROW_LENGTH: f32 = 20.0;
 const HEIGHT_STEP: f32 = 1.0;
-pub(crate) const LEVEL_START_Z: f32 = 28.0;
 const BARRIER_MODEL: &str = "models/jersey_barrier.glb";
 const BARRIER_MODEL_LENGTH: f32 = 1.806;
 const BARRIER_HEIGHT: f32 = 1.0;
@@ -62,8 +60,52 @@ const FOODS: &[(&str, FoodTexture)] = &[
     ("pretzel", FoodTexture::Palette),
 ];
 
-const LEVEL_1: &str = include_str!("../assets/levels/level1.txt");
-const LEVEL_1_OBJECTS: &str = include_str!("../assets/levels/level1_objects.txt");
+pub(crate) struct LevelDef {
+    terrain: &'static str,
+    objects: &'static str,
+    pub(crate) music: &'static str,
+    pub(crate) row_length: f32,
+    pub(crate) start_z: f32,
+    pub(crate) recording: &'static str,
+}
+
+const LEVELS: [LevelDef; 2] = [
+    LevelDef {
+        terrain: include_str!("../assets/levels/level1.txt"),
+        objects: include_str!("../assets/levels/level1_objects.txt"),
+        music: "music/decisive_battle.ogg",
+        row_length: 20.005,
+        start_z: 28.9,
+        recording: concat!(env!("CARGO_MANIFEST_DIR"), "/assets/levels/level1_recording.txt"),
+    },
+    LevelDef {
+        terrain: include_str!("../assets/levels/level2.txt"),
+        objects: include_str!("../assets/levels/level2_objects.txt"),
+        music: "music/tropical_lagoon.ogg",
+        row_length: 24.0,
+        start_z: 40.7,
+        recording: concat!(env!("CARGO_MANIFEST_DIR"), "/assets/levels/level2_recording.txt"),
+    },
+];
+
+#[derive(Resource, Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum CurrentLevel {
+    #[default]
+    One,
+    Two,
+}
+
+impl CurrentLevel {
+    pub const ALL: [CurrentLevel; 2] = [CurrentLevel::One, CurrentLevel::Two];
+
+    pub fn def(self) -> &'static LevelDef {
+        &LEVELS[self as usize]
+    }
+
+    pub fn name(self) -> String {
+        format!("Level {}", self as usize + 1)
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Cell {
@@ -124,6 +166,7 @@ type Row = [Option<Cell>; LANES];
 
 pub fn level_plugin(app: &mut App) {
     app.init_resource::<PendingShells>()
+        .init_resource::<CurrentLevel>()
         .add_systems(OnEnter(GameState::Game), spawn_level)
         .add_systems(
             Update,
@@ -197,11 +240,11 @@ fn parse_object(text: &str) -> Option<Option<Object>> {
     }
 }
 
-fn cell_position(row: usize, cell: Cell) -> Vec3 {
+fn cell_position(level: &LevelDef, row: usize, cell: Cell) -> Vec3 {
     Vec3::new(
         column_x(cell.column),
         cell.height,
-        LEVEL_START_Z - row as f32 * ROW_LENGTH,
+        level.start_z - row as f32 * level.row_length,
     )
 }
 
@@ -217,9 +260,11 @@ fn spawn_level(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut pending_shells: ResMut<PendingShells>,
     record_mode: Option<Res<RecordMode>>,
+    current: Res<CurrentLevel>,
 ) {
-    let mut rows = parse_grid(LEVEL_1, "level", parse_cell);
-    let objects = parse_grid(LEVEL_1_OBJECTS, "objects", |text, _| parse_object(text));
+    let level = current.def();
+    let mut rows = parse_grid(level.terrain, "level", parse_cell);
+    let objects = parse_grid(level.objects, "objects", |text, _| parse_object(text));
     if objects.len() != rows.len() {
         panic!(
             "objects layer has {} rows, expected {} to match the level",
@@ -237,6 +282,7 @@ fn spawn_level(
         &asset_server,
         &mut meshes,
         &mut materials,
+        level,
         &rows,
     );
 
@@ -264,7 +310,7 @@ fn spawn_level(
                 &food,
                 &hydrant,
                 object,
-                cell_position(row, cell),
+                cell_position(level, row, cell),
             );
         }
     }
@@ -293,6 +339,7 @@ fn spawn_road(
     asset_server: &AssetServer,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    level: &LevelDef,
     rows: &[Row],
 ) {
     let texture_handle = asset_server
@@ -355,8 +402,8 @@ fn spawn_road(
                 materials,
                 &texture_handle,
                 lane,
-                cell_position(start, near),
-                cell_position(end, far),
+                cell_position(level, start, near),
+                cell_position(level, end, far),
             );
 
             for (side, edge_column) in [(-1.0, 0.0), (1.0, (LANES - 1) as f32)] {
@@ -366,8 +413,8 @@ fn spawn_road(
                         &barrier_mesh,
                         &barrier_material,
                         side,
-                        cell_position(start, near),
-                        cell_position(end, far),
+                        cell_position(level, start, near),
+                        cell_position(level, end, far),
                     );
                 }
             }

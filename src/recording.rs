@@ -5,14 +5,10 @@ use bevy::prelude::*;
 use super::{
     GamePhase, GameState,
     game::Player,
-    level::{LANE_WIDTH, LANES, LEVEL_START_Z, ROW_LENGTH},
+    level::{CurrentLevel, LANE_WIDTH, LANES},
 };
 
 const RECORD_ENV: &str = "DINODAUR_RECORD";
-const RECORDING_PATH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/assets/levels/level1_recording.txt"
-);
 const SAVE_EVERY_ROWS: usize = 8;
 
 #[derive(Resource)]
@@ -20,6 +16,7 @@ pub struct RecordMode;
 
 #[derive(Resource, Default)]
 struct Recording {
+    path: &'static str,
     lanes: Vec<Option<f32>>,
     reached: Option<usize>,
     unsaved: usize,
@@ -29,28 +26,35 @@ pub fn recording_plugin(app: &mut App) {
     if std::env::var_os(RECORD_ENV).is_none() {
         return;
     }
-    info!("recording lanes to {RECORDING_PATH}");
+    info!("record mode: lanes are saved to assets/levels/levelN_recording.txt");
     app.insert_resource(RecordMode)
         .add_systems(OnEnter(GameState::Game), start_recording)
         .add_systems(Update, record_lane.run_if(in_state(GamePhase::InGame)))
         .add_systems(OnExit(GameState::Game), save_recording);
 }
 
-fn start_recording(mut commands: Commands) {
-    let lanes = fs::read_to_string(RECORDING_PATH)
+fn start_recording(mut commands: Commands, current: Res<CurrentLevel>) {
+    let path = current.def().recording;
+    let lanes = fs::read_to_string(path)
         .map(|text| text.lines().map(|line| line.trim().parse().ok()).collect())
         .unwrap_or_default();
     commands.insert_resource(Recording {
+        path,
         lanes,
         ..default()
     });
 }
 
-fn record_lane(players: Query<&Transform, With<Player>>, recording: Option<ResMut<Recording>>) {
+fn record_lane(
+    players: Query<&Transform, With<Player>>,
+    recording: Option<ResMut<Recording>>,
+    current: Res<CurrentLevel>,
+) {
     let (Ok(transform), Some(mut recording)) = (players.single(), recording) else {
         return;
     };
-    let row = ((LEVEL_START_Z - transform.translation.z) / ROW_LENGTH).round();
+    let level = current.def();
+    let row = ((level.start_z - transform.translation.z) / level.row_length).round();
     if row < 0.0 {
         return;
     }
@@ -90,7 +94,7 @@ fn write_recording(recording: &Recording) {
             None => ".\n".to_string(),
         })
         .collect();
-    if let Err(error) = fs::write(RECORDING_PATH, text) {
-        warn!("couldn't save the recording to {RECORDING_PATH}: {error}");
+    if let Err(error) = fs::write(recording.path, text) {
+        warn!("couldn't save the recording to {}: {error}", recording.path);
     }
 }
